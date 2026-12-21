@@ -9,6 +9,17 @@ let height = 0;
 let dpr = 1;
 let stars = [];
 let rains = [];
+let fireworks = [];
+let particles = [];
+let lastFrameMs = 0;
+let lastFireworkMs = -1000;
+
+const FIREWORK_COLORS = [
+  [255, 55, 75],
+  [70, 145, 255],
+  [75, 225, 105],
+  [255, 225, 55],
+];
 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -53,6 +64,143 @@ function resize() {
 
 window.addEventListener("resize", resize);
 resize();
+
+function spawnFirework(nowMs) {
+  const startX = width * (0.12 + Math.random() * 0.76);
+  const targetX = width * (0.1 + Math.random() * 0.8);
+  const targetY = height * (0.12 + Math.random() * 0.28);
+  const startY = height * 0.96;
+  const duration = 0.85 + Math.random() * 0.5;
+  const color = FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
+  const shape = Math.random() < 0.5 ? "round" : "star";
+
+  fireworks.push({
+    x: startX,
+    y: startY,
+    vx: (targetX - startX) / duration,
+    vy: (targetY - startY) / duration,
+    age: 0,
+    duration,
+    targetX,
+    targetY,
+    color,
+    shape,
+    trail: [],
+  });
+  lastFireworkMs = nowMs;
+}
+
+function explodeFirework(firework) {
+  const burstScale = Math.max(0.75, Math.min(1.35, Math.min(width, height) / 720));
+  const particleCount = width > 1000 ? 120 : 90;
+
+  for (let i = 0; i < particleCount; i++) {
+    const angle = (i / particleCount) * Math.PI * 2 + Math.random() * 0.12;
+    let speed = (110 + Math.random() * 190) * burstScale;
+
+    if (firework.shape === "star") {
+      const starPulse = (Math.cos(5 * (angle + Math.PI / 2)) + 1) * 0.5;
+      const starRadius = 0.48 + 0.52 * starPulse * starPulse;
+      speed = (170 + Math.random() * 105) * burstScale * starRadius;
+    }
+
+    const color = firework.color;
+    const life = 1.6 + Math.random() * 1.1;
+
+    particles.push({
+      x: firework.targetX,
+      y: firework.targetY,
+      px: firework.targetX,
+      py: firework.targetY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      age: 0,
+      life,
+      color,
+      size: 2.2 + Math.random() * 2.8,
+    });
+  }
+}
+
+function updateAndDrawFireworks(nowMs, dt) {
+  if (nowMs - lastFireworkMs > 650 + Math.random() * 550) {
+    spawnFirework(nowMs);
+    if (width > 700 && Math.random() < 0.55) {
+      setTimeout(() => spawnFirework(performance.now()), 180);
+    }
+  }
+
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    const firework = fireworks[i];
+    firework.age += dt;
+    firework.trail.push({ x: firework.x, y: firework.y });
+    if (firework.trail.length > 10) firework.trail.shift();
+
+    firework.x += firework.vx * dt;
+    firework.y += firework.vy * dt;
+
+    ctx.save();
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = "round";
+    for (let j = 1; j < firework.trail.length; j++) {
+      const alpha = j / firework.trail.length;
+      const [trailR, trailG, trailB] = firework.color;
+      ctx.strokeStyle = `rgba(${trailR}, ${trailG}, ${trailB}, ${alpha * 0.95})`;
+      ctx.beginPath();
+      ctx.moveTo(firework.trail[j - 1].x, firework.trail[j - 1].y);
+      ctx.lineTo(firework.trail[j].x, firework.trail[j].y);
+      ctx.stroke();
+    }
+    const [headR, headG, headB] = firework.color;
+    ctx.fillStyle = `rgb(${headR}, ${headG}, ${headB})`;
+    ctx.shadowColor = `rgb(${headR}, ${headG}, ${headB})`;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(firework.x, firework.y, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (firework.age >= firework.duration) {
+      explodeFirework(firework);
+      fireworks.splice(i, 1);
+    }
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const particle = particles[i];
+    particle.age += dt;
+    particle.vx *= Math.pow(0.985, dt * 60);
+    particle.vy *= Math.pow(0.985, dt * 60);
+    particle.vy += 52 * dt;
+    particle.px = particle.x;
+    particle.py = particle.y;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+
+    const remaining = 1 - particle.age / particle.life;
+    if (remaining <= 0) {
+      particles.splice(i, 1);
+      continue;
+    }
+
+    const [r, g, b] = particle.color;
+    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${remaining * 0.95})`;
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${remaining})`;
+    ctx.shadowColor = `rgb(${r}, ${g}, ${b})`;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = Math.max(1.2, particle.size * remaining);
+    ctx.beginPath();
+    ctx.moveTo(particle.px, particle.py);
+    ctx.lineTo(particle.x, particle.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(particle.x, particle.y, particle.size * remaining, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
 
 const BUILD_DURATION = 4.2;
 const HOLD_DURATION = 5.5;
@@ -156,6 +304,8 @@ function drawBigStar(cx, cy, outerR, scale, time) {
 
 function render(nowMs) {
   const time = nowMs * 0.001;
+  const dt = lastFrameMs === 0 ? 0 : Math.min((nowMs - lastFrameMs) / 1000, 0.033);
+  lastFrameMs = nowMs;
   const cycleTime = time % CYCLE_DURATION;
 
   let buildProgress = 1;
@@ -201,6 +351,9 @@ function render(nowMs) {
     ctx.stroke();
   }
   ctx.restore();
+
+  // 2) ფეიერვერკი: წითელი, ლურჯი, მწვანე და ყვითელი
+  updateAndDrawFireworks(nowMs, dt);
 
   // 2) ფონის ვარსკვლავები და თოვლი
   ctx.save();
